@@ -65,7 +65,17 @@
     }
 
     const items = crud('items');
-    items.claim = (id, familyId) => items.update(id, { family_id: familyId });
+    // expected: the owner the user saw (null = unclaimed). undefined = unconditional.
+    // Resolves to the updated row, or null when someone else changed the owner first.
+    items.claim = async (id, familyId, expected) => {
+      const patch = familyId ? { family_id: familyId } : { family_id: null, done: false };
+      const rows = await request('认领物品', () => {
+        let q = client.from('items').update(patch).eq('id', id);
+        if (expected !== undefined) q = expected ? q.eq('family_id', expected) : q.is('family_id', null);
+        return q.select();
+      });
+      return rows && rows[0] ? rows[0] : null;
+    };
     items.toggleSelf = async (id, familyId) => {
       const row = await request('更新家庭准备状态', () => client.rpc('bbq_toggle_self', {
         item_id: id, target_family: familyId

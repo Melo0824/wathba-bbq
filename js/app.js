@@ -50,18 +50,28 @@ function toast(msg, opt = {}) {
   t.hidden = false;
   clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, opt.undo ? 5000 : 3000);
 }
-const fail = e => { toast(fmt(C.toasts.error, {reason: e?.message || e}), {err: true}); refresh(); };
+const fail = (e, revert) => { if (revert) { try { revert(); render(); } catch (x) {} } toast(fmt(C.toasts.error, {reason: e?.message || e}), {err: true}); refresh(); };
+const itemById = id => S.items.find(i => i.id === id);
+const conflictToast = id => { const now = itemById(id); toast(`「${now?.name || '该条目'}」刚被${fam(now?.family_id)?.name || '其他家庭'}改动了，请再看一下`, {err: true}); };
 function upsertLocal(table, row) {
   const key = table === 'settings' ? 'key' : 'id';
   const arr = S[table], i = arr.findIndex(x => x[key] === row[key]);
   if (i >= 0) arr[i] = {...arr[i], ...row}; else arr.push(row);
 }
 function removeLocal(table, id) { S[table] = S[table].filter(x => x.id !== id); }
-async function refresh() { try { S = await store.load(); render(); } catch (e) {} }
+// Realtime events that arrive while a snapshot is loading are buffered and replayed on top of it.
+let buffer = null;
+async function refresh() {
+  if (!store) return;
+  buffer = buffer || [];
+  try { S = await store.load(); } catch (e) {}
+  finally { const b = buffer || []; buffer = null; b.forEach(applyChange); render(); renderTop(); }
+}
 
 /* ---------- sheet (modal) ---------- */
 let sheetResolve = null;
 function openSheet(html, onMount) {
+  if (sheetResolve) { const r = sheetResolve; sheetResolve = null; r(false); }
   const s = $('#sheet');
   s.innerHTML = html; s.hidden = false; $('#sheetBg').hidden = false;
   document.body.style.overflow = 'hidden';
@@ -114,22 +124,34 @@ async function claim(it, to) {
   if (to && before && before !== to) {
     if (!await confirmSheet(fmt(C.confirmations.takeoverItem, {name: it.name, family: fam(before)?.name || ''}), C.buttons.takeover)) return;
   }
-  it.family_id = to; render();
+  const beforeDone = it.done, id = it.id, name = it.name;
+  it.family_id = to; if (!to) it.done = false; render();
   try {
-    await store.items.claim(it.id, to);
-    toast(fmt(to ? C.toasts.claimed : C.toasts.unclaimed, {item: it.name}), {undo: () => claimRaw(it, before)});
-  } catch (e) { fail(e); }
+    const row = await store.items.claim(id, to, before ?? null);
+    if (!row) { it.family_id = before; it.done = beforeDone; await refresh(); return conflictToast(id); }
+    upsertLocal('items', row); render();
+    toast(fmt(to ? C.toasts.claimed : C.toasts.unclaimed, {item: name}), {undo: () => claimRaw(id, to, before ?? null)});
+  } catch (e) { fail(e, () => { it.family_id = before; it.done = beforeDone; }); }
 }
-async function claimRaw(it, to) { it.family_id = to; render(); try { await store.items.claim(it.id, to); } catch (e) { fail(e); } }
+async function claimRaw(id, expected, to) {
+  const it = itemById(id); if (!it) return;
+  const prev = it.family_id, prevDone = it.done;
+  it.family_id = to; if (!to) it.done = false; render();
+  try {
+    const row = await store.items.claim(id, to, expected);
+    if (!row) { await refresh(); return conflictToast(id); }
+    upsertLocal('items', row); render();
+  } catch (e) { fail(e, () => { it.family_id = prev; it.done = prevDone; }); }
+}
 async function toggleDone(it) {
   it.done = !it.done; render();
-  try { await store.items.update(it.id, {done: it.done}); toast(fmt(it.done ? C.toasts.done : C.toasts.undone, {item: it.name})); } catch (e) { fail(e); }
+  try { await store.items.update(it.id, {done: it.done}); toast(fmt(it.done ? C.toasts.done : C.toasts.undone, {item: it.name})); } catch (e) { fail(e, () => { it.done = !it.done; }); }
 }
 async function toggleSelf(it) {
   const id = await needMe(); if (!id) return;
-  const had = (it.done_by || []).includes(id);
+  const had = (it.done_by || []).includes(id), prevBy = it.done_by;
   it.done_by = had ? it.done_by.filter(x => x !== id) : [...(it.done_by || []), id]; render();
-  try { const row = await store.items.toggleSelf(it.id, id); upsertLocal('items', row); render(); toast(fmt(had ? C.toasts.selfUndone : C.toasts.selfDone, {item: it.name})); } catch (e) { fail(e); }
+  try { const row = await store.items.toggleSelf(it.id, id); upsertLocal('items', row); render(); toast(fmt(had ? C.toasts.selfUndone : C.toasts.selfDone, {item: it.name})); } catch (e) { fail(e, () => { it.done_by = prevBy; }); }
 }
 
 /* ---------- forms ---------- */
@@ -155,7 +177,15 @@ function itemForm(sec, it, catId) {
       if (f.fam) row.family_id = f.fam.value || null;
       closeSheet();
       try {
-        if (it) { Object.assign(it, row); render(); upsertLocal('items', await store.items.update(it.id, row)); }
+        if (it) {
+          const {family_id, ...fields} = row, seen = it.family_id ?? null;
+          upsertLocal('items', await store.items.update(it.id, fields));
+          if (f.fam && (family_id ?? null) !== seen) {
+            const moved = await store.items.claim(it.id, family_id ?? null, seen);
+            if (!moved) { await refresh(); return conflictToast(it.id); }
+            upsertLocal('items', moved);
+          }
+        }
         else upsertLocal('items', await store.items.add({...row, section: sec, sort: nextSort(items(sec))}));
         render(); toast(C.toasts.saved);
       } catch (er) { fail(er); }
@@ -164,10 +194,11 @@ function itemForm(sec, it, catId) {
     if (d) d.onclick = async () => {
       if (!await confirmSheet(fmt(C.confirmations.deleteItem, {name: it.name}), C.buttons.delete, true)) return;
       const copy = {...it}; removeLocal('items', it.id); render();
+      const restore = () => upsertLocal('items', copy);
       try {
         await store.items.remove(it.id);
         toast(fmt(C.toasts.deleted, {name: it.name}), {undo: async () => { try { const {id, updated_at, ...rest} = copy; upsertLocal('items', await store.items.add(rest)); render(); } catch (e) { fail(e); } }});
-      } catch (e) { fail(e); }
+      } catch (e) { fail(e, restore); }
     };
   });
 }
@@ -227,12 +258,17 @@ function familyForm(f, makeMe) {
       s.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === color));
     };
     paint();
-    s.querySelectorAll('[data-av]').forEach(b => b.onclick = () => { avatar = b.dataset.av; paint(); });
+    s.querySelectorAll('[data-av]').forEach(b => b.onclick = () => { upTok++; saveBtn.disabled = false; saveBtn.textContent = C.buttons.save; avatar = b.dataset.av; paint(); });
     s.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; paint(); });
     form.name.oninput = paint;
+    let upTok = 0;
+    const saveBtn = form.querySelector('.btn.pri');
     s.querySelector('#up').onchange = async e => {
       const file = e.target.files[0]; if (!file) return;
-      try { avatar = await compressImage(file); paint(); } catch (er) { toast(er.message, {err: true}); }
+      const tok = ++upTok; saveBtn.disabled = true; saveBtn.textContent = '处理图片中…';
+      try { const d = await compressImage(file); if (tok === upTok) { avatar = d; paint(); } }
+      catch (er) { if (tok === upTok) toast(er.message, {err: true}); }
+      finally { if (tok === upTok) { saveBtn.disabled = false; saveBtn.textContent = C.buttons.save; } e.target.value = ''; }
     };
     form.onsubmit = async e => {
       e.preventDefault();
@@ -253,7 +289,7 @@ function familyForm(f, makeMe) {
       if (!await confirmSheet(fmt(C.confirmations.deleteFamily, {name: f.name}), C.buttons.delete, true)) return;
       try {
         await store.families.remove(f.id);
-        removeLocal('families', f.id); S.items.forEach(i => { if (i.family_id === f.id) i.family_id = null; });
+        removeLocal('families', f.id); S.items.forEach(i => { if (i.family_id === f.id) { i.family_id = null; i.done = false; } });
         S.expenses = S.expenses.filter(x => x.family_id !== f.id);
         if (me === f.id) setMe(null); else render();
         toast(fmt(C.toasts.deleted, {name: f.name}));
@@ -283,8 +319,8 @@ function expenseForm(x) {
     const d = s.querySelector('[data-del]');
     if (d) d.onclick = async () => {
       if (!await confirmSheet(fmt(C.confirmations.deleteExpense, {amount: Number(x.amount).toFixed(2)}), C.buttons.delete, true)) return;
-      removeLocal('expenses', x.id); render();
-      try { await store.expenses.remove(x.id); toast(fmt(C.toasts.deleted, {name: '垫付记录'})); } catch (e) { fail(e); }
+      const copy = {...x}; removeLocal('expenses', x.id); render();
+      try { await store.expenses.remove(x.id); toast(fmt(C.toasts.deleted, {name: '垫付记录'})); } catch (e) { fail(e, () => upsertLocal('expenses', copy)); }
     };
   });
 }
@@ -301,15 +337,15 @@ function myListText() {
   parts.push(T.sectionSelf + '\n' + sf.map(line).join('\n'));
   return fmt(T.header, {family: f.name, items: (p.length || g.length) ? parts.join('\n\n') : T.emptyItems + '\n\n' + parts.join('\n\n')});
 }
-async function copyMine() {
-  if (!await needMe()) return;
+function copyMine() {
+  if (!fam(me)) { needMe().then(id => { if (id) toast('已选好！再点一次「复制我家清单」'); }); return; }
   const text = myListText();
-  try { await navigator.clipboard.writeText(text); toast(C.toasts.copied); }
-  catch (e) {
+  let p; try { p = navigator.clipboard.writeText(text); } catch (e) { p = Promise.reject(e); }
+  Promise.resolve(p).then(() => toast(C.toasts.copied), () => {
     openSheet(`<h2>${esc(C.buttons.copyMyList)}</h2><p class="sub">${esc(C.toasts.copyFailed)}</p><textarea class="copy field" readonly></textarea><div class="acts"><button class="btn pri" data-x>${esc(C.buttons.close)}</button></div>`, s => {
       const ta = s.querySelector('textarea'); ta.value = text; ta.focus(); ta.select();
     });
-  }
+  });
 }
 
 /* ---------- views ---------- */
@@ -412,13 +448,22 @@ function familiesView() {
   ${S.families.length ? familyGrid() : empty('noFamilies')}</div>`;
 }
 function settle() {
-  const fs = S.families.sort(sortBy), total = S.expenses.reduce((s, x) => s + Number(x.amount || 0), 0);
-  const adults = fs.reduce((s, f) => s + (f.adults || 0), 0), per = adults ? total / adults : 0;
-  const rows = fs.map(f => { const paid = S.expenses.filter(x => x.family_id === f.id).reduce((s, x) => s + Number(x.amount), 0), share = per * (f.adults || 0); return {f, paid, share, net: Math.round((paid - share) * 100) / 100}; });
-  const cred = rows.filter(r => r.net > 0.004).map(r => ({...r})).sort((a, b) => b.net - a.net), debt = rows.filter(r => r.net < -0.004).map(r => ({...r, net: -r.net})).sort((a, b) => b.net - a.net);
+  // All money math in integer fils so shares, balances and transfers add up exactly.
+  const fs = S.families.sort(sortBy), fils = v => Math.round(Number(v || 0) * 100);
+  const totalF = S.expenses.filter(x => fam(x.family_id)).reduce((s, x) => s + fils(x.amount), 0);
+  const adults = fs.reduce((s, f) => s + (f.adults || 0), 0);
+  const base = adults ? Math.floor(totalF / adults) : 0;
+  let rem = adults ? totalF - base * adults : 0;
+  const rows = fs.map(f => {
+    const a = f.adults || 0, extra = Math.min(rem, a); rem -= extra;
+    const shareF = base * a + extra, paidF = S.expenses.filter(x => x.family_id === f.id).reduce((s, x) => s + fils(x.amount), 0);
+    return {f, paid: paidF / 100, share: shareF / 100, netF: paidF - shareF, net: (paidF - shareF) / 100};
+  });
+  const cred = rows.filter(r => r.netF > 0).map(r => ({f: r.f, n: r.netF})).sort((a, b) => b.n - a.n);
+  const debt = rows.filter(r => r.netF < 0).map(r => ({f: r.f, n: -r.netF})).sort((a, b) => b.n - a.n);
   const tr = []; let i = 0, j = 0;
-  while (i < debt.length && j < cred.length) { const a = Math.min(debt[i].net, cred[j].net); tr.push({from: debt[i].f, to: cred[j].f, amt: a}); debt[i].net -= a; cred[j].net -= a; if (debt[i].net < .005) i++; if (cred[j].net < .005) j++; }
-  return {total, adults, per, rows, tr};
+  while (i < debt.length && j < cred.length) { const a = Math.min(debt[i].n, cred[j].n); tr.push({from: debt[i].f, to: cred[j].f, amt: a / 100}); debt[i].n -= a; cred[j].n -= a; if (!debt[i].n) i++; if (!cred[j].n) j++; }
+  return {total: totalF / 100, adults, per: adults ? totalF / adults / 100 : 0, rows, tr};
 }
 function aaView() {
   const A = C.aa, s = settle(), m = v => v.toFixed(2);
@@ -471,7 +516,8 @@ $('#view').addEventListener('click', async e => {
 });
 
 /* ---------- boot ---------- */
-function onChange({table, type, row, old}) {
+function onChange(ev) { if (buffer) buffer.push(ev); else applyChange(ev); }
+function applyChange({table, type, row, old}) {
   if (type === 'DELETE') { if (table === 'settings') S.settings = S.settings.filter(s => s.key !== old?.key); else removeLocal(table, old?.id); }
   else {
     if (table === 'items' && type === 'UPDATE' && row.family_id && row.family_id !== me) {
@@ -497,12 +543,14 @@ async function boot() {
       if (st === 'offline') wasOffline = true;
       if (st === 'live' && wasOffline) { wasOffline = false; refresh().then(() => toast(C.toasts.reconnected)); }
     });
-    S = await store.load();
+    buffer = [];
     store.subscribe(onChange);
+    try { S = await store.load(); } catch (e) { buffer = null; throw e; }
+    const b = buffer; buffer = null; b.forEach(applyChange);
     ready = true; clearTimeout(timer);
     if (me && !fam(me)) setMe(null);
     renderTop(); render();
-    if (!fam(me)) setTimeout(() => pickFamily(true), 400);
+    if (!fam(me)) setTimeout(() => { if ($('#sheet').hidden && !fam(me)) pickFamily(true); }, 400);
     setInterval(() => { if (view() === 'overview' && $('#sheet').hidden) render(); }, 60000);
   } catch (e) {
     clearTimeout(timer);

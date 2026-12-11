@@ -50,6 +50,10 @@ create or replace function public.bbq_stamp_item()
 returns trigger language plpgsql set search_path = '' as $$
 begin
   new.updated_at := clock_timestamp();
+  -- Released items (unclaimed, or their family deleted) are no longer ready.
+  if new.family_id is null and new.section <> 'self' then
+    new.done := false;
+  end if;
   return new;
 end;
 $$;
