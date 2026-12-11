@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Al Wathba Lake 家庭烧烤 · 认领清单</title>
+<meta name="description" content="四家人周六湖畔烧烤：认领采购和装备，免登录实时同步。">
+<meta name="theme-color" content="#D95D24">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;700&family=Noto+Sans+SC:wght@400;500;700&family=ZCOOL+KuaiLe&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#overview"><span class="dot" id="live" title="连接中"></span><span>Al Wathba 烧烤</span></a>
+    <button class="me" id="meBtn" type="button" aria-label="切换我是哪家"><span class="ava sm" id="meAva"></span><span id="meName">选择我家</span><span aria-hidden="true">▾</span></button>
+  </div>
+  <div class="offline" id="offline" hidden>离线状态 · 网络恢复后将自动同步</div>
+</header>
+
+<main id="view" class="wrap" aria-live="polite">
+  <div class="loading" id="loading"><div class="spin"></div><p>正在搬运清单…</p></div>
+</main>
+
+<nav class="tabs" id="tabs" aria-label="页面导航"></nav>
+
+<div class="sheet-bg" id="sheetBg" hidden></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></section>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="content/copy.js"></script>
+<script src="content/avatars.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
