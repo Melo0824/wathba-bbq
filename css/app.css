@@ -162,3 +162,10 @@ textarea.copy{width:100%;min-height:220px;font-size:14px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:380px){.facts{grid-template-columns:minmax(0,1fr)}.av-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.pill{max-width:40%}}
 @supports (color:color-mix(in srgb,red,blue)){.warnbox{background:color-mix(in srgb,var(--warn) 10%,var(--surface))}}
+
+.pick-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+.pick .grow{flex:1}
+.pick-go{flex:none;font-size:14px;font-weight:500;color:var(--accent)}
+.pick-edit{min-height:64px;padding:0 12px;font-size:14px;white-space:nowrap}
+.edit-hint{font-size:13px;color:var(--accent);font-weight:500}
+@media (max-width:420px){.pick-go{display:none}.pick-edit{padding:0 10px}}

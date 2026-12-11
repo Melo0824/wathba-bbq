@@ -100,11 +100,13 @@ document.addEventListener('click', e => { if (e.target.closest('[data-x]')) clos
 function setMe(id) { me = id; try { id ? localStorage.setItem('bbq_family_id', id) : localStorage.removeItem('bbq_family_id'); } catch (e) {} renderTop(); render(); }
 function pickFamily(first) {
   return new Promise(res => {
-    const list = S.families.sort(sortBy).map(f => `<button class="pick" data-id="${esc(f.id)}" aria-pressed="${f.id === me}">${avatarHTML(f)}<span><b>${esc(f.name)}</b><br><small class="sub">${esc(fmt(C.picker.familyMeta, f))}</small></span></button>`).join('');
-    openSheet(`<h2>${esc(first ? C.picker.title : C.picker.switchTitle)}</h2><p class="sub">${esc(first ? C.picker.subtitle : C.picker.switchSubtitle)}</p>
+    const list = S.families.sort(sortBy).map(f => `<div class="pick-row"><button class="pick" data-id="${esc(f.id)}" aria-pressed="${f.id === me}">${avatarHTML(f)}<span class="grow"><b>${esc(f.name)}</b><br><small class="sub">${esc(fmt(C.picker.familyMeta, f))}</small></span><span class="pick-go">就是我家</span></button><button class="btn pick-edit" data-editfam="${esc(f.id)}">✎ 改名/人数</button></div>`).join('');
+    openSheet(`<h2>${esc(first ? C.picker.title : C.picker.switchTitle)}</h2><p class="sub">${esc(first ? C.picker.subtitle : C.picker.switchSubtitle)} 名字、大人和小孩人数、头像都可以点「✎ 改名/人数」修改。</p>
       <div class="pick-list">${list}</div>
       <div class="acts"><button class="btn ghost" data-new>＋ ${esc(C.buttons.addFamily)}</button><button class="btn" data-x>${esc(C.buttons.browseFirst)}</button></div>`, s => {
-      s.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { sheetResolve = null; closeSheet(); setMe(b.dataset.id); res(b.dataset.id); });
+      s.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { sheetResolve = null; closeSheet(); setMe(b.dataset.id); res(b.dataset.id);
+        const f = fam(b.dataset.id); if (f && /^第[一二三四五六七八九十d]+家$/.test(f.name)) setTimeout(() => familyForm(f, false, '欢迎！先给你家改个名字，填一下大人和小孩人数（大人数决定 AA 分摊）'), 200); });
+      s.querySelectorAll('[data-editfam]').forEach(b => b.onclick = () => { sheetResolve = null; closeSheet(); familyForm(fam(b.dataset.editfam), true); res(null); });
       s.querySelector('[data-new]').onclick = () => { sheetResolve = null; closeSheet(); familyForm(null, true); res(null); };
     });
     sheetResolve = () => res(null);
@@ -237,11 +239,11 @@ function compressImage(file) {
     img.src = url;
   });
 }
-function familyForm(f, makeMe) {
+function familyForm(f, makeMe, hint) {
   const F = C.families.form;
   let avatar = f?.avatar || 'preset:' + (AV[S.families.length % AV.length]?.key || '1');
   let color = f?.color || COLORS[S.families.length % COLORS.length];
-  openSheet(`<h2>${esc(f ? F.editTitle : F.addTitle)}</h2><form id="f">
+  openSheet(`<h2>${esc(f ? F.editTitle : F.addTitle)}</h2>${hint ? `<p class="sub">${esc(hint)}</p>` : ''}<form id="f">
     <div style="display:flex;gap:14px;align-items:center;margin-top:10px"><span id="pv"></span><div><label class="btn" style="cursor:pointer">📷 ${esc(C.buttons.uploadAvatar)}<input type="file" accept="image/*" id="up" hidden></label><p class="sub" style="margin-top:6px">${esc(F.avatarHint)}</p></div></div>
     <p class="sub" style="margin-top:12px">${esc(C.buttons.pickAvatar)}</p>
     <div class="av-grid">${AV.map(a => `<button type="button" class="av-opt" data-av="preset:${esc(a.key)}" aria-label="${esc(a.name)}">${a.svg}</button>`).join('')}</div>
@@ -440,7 +442,7 @@ function familyGrid() {
   const all = [...items('purchase'), ...items('gear')];
   return `<div class="fam-grid">${S.families.sort(sortBy).map(f => {
     const its = all.filter(i => i.family_id === f.id), d = its.filter(i => i.done).length;
-    return `<button class="card fam${f.id === me ? ' me-card' : ''}" style="--fc:${esc(famColor(f))}" data-fam="${esc(f.id)}">${avatarHTML(f, 'lg')}<b>${esc(f.name)}</b><small>${esc(fmt(C.picker.familyMeta, f))} · 认领 ${its.length} 项 · 已备 ${d}</small></button>`;
+    return `<button class="card fam${f.id === me ? ' me-card' : ''}" style="--fc:${esc(famColor(f))}" data-fam="${esc(f.id)}">${avatarHTML(f, 'lg')}<b>${esc(f.name)}</b><small>${esc(fmt(C.picker.familyMeta, f))} · 认领 ${its.length} 项 · 已备 ${d}</small><span class="edit-hint">✎ 点击修改名字/人数/头像</span></button>`;
   }).join('')}</div>`;
 }
 function familiesView() {
