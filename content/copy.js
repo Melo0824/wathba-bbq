@@ -118,7 +118,7 @@ window.BBQ_COPY = {
     },
     gear: {
       title: '公共装备',
-      subtitle: '天幕、炉具、桌椅与照明等公共物资，大家一起凑齐'
+      subtitle: '炉具、桌椅、照明与电源等公共装备，四家共同认领，优先使用已有装备'
     },
     self: {
       title: '各家自带',
