@@ -410,6 +410,7 @@ function heroSVG() {
   <g transform="translate(318 118)"><path d="M0 22 L18 0 L36 22Z" fill="#D95D24"/><path d="M18 0 L18 22 L36 22Z" fill="#A9431A"/><path d="M14 22 L18 13 L22 22Z" fill="#3a210f"/></g>
   <g transform="translate(40 146)"><rect x="0" y="6" width="22" height="5" rx="2" fill="#3a210f"/><path d="M5 6 q6-12 12 0z" fill="#F08A3C"/><path d="M8 6 q3-6 6 0z" fill="#FFE29A"/></g></svg>`;
 }
+const SAFETY = /急救|灭火|炭灰|冷藏箱/;
 function countdown() {
   const ev = setting('event') || {}, d = ev.date || '2026-12-12', [y, m, dd] = d.split('-').map(Number), [h, mi] = (ev.start || '15:00').split(':').map(Number);
   // Abu Dhabi is UTC+4 all year.
@@ -431,7 +432,8 @@ function overview() {
     <div class="fact"><b class="num">${S.families.length} 家</b><span>${adults} 大 ${kids} 小</span></div>
     <div class="fact"><b>📍</b><a href="${esc(mapUrl)}" target="_blank" rel="noopener">${esc(ev.place || 'Al Wathba Lake Camp')} · 导航</a></div></div>
   <div class="card">${progress('采购已认领', pc, p.length)}${progress('装备已认领', gc, g.length)}${progress('全部已备好', [...p, ...g].filter(i => i.done).length, p.length + g.length, true)}</div>
-  ${unclaimed.length ? `<div class="card warnbox"><b>还有 ${unclaimed.length} 项没人认领</b><p class="sub">${unclaimed.slice(0, 8).map(i => esc(i.name)).join('、')}${unclaimed.length > 8 ? ' 等' : ''}</p><div class="add-row"><a class="btn pri" href="#gear" data-go="unclaimed">去认领</a></div></div>` : `<div class="card"><b>${esc(C.progress.allClaimed)}</b></div>`}
+  ${unclaimed.length ? (() => { const up = p.filter(i => !i.family_id).length, ug = g.filter(i => !i.family_id).length, safety = g.filter(i => !i.family_id && SAFETY.test(i.name));
+    return `<div class="card warnbox"><b>还有 ${unclaimed.length} 项没人认领</b>${safety.length ? `<p class="safety">⚠️ 安全必备还没人带：${safety.map(i => esc(i.name)).join('、')}</p>` : ''}<p class="sub">${unclaimed.slice(0, 8).map(i => esc(i.name)).join('、')}${unclaimed.length > 8 ? ' 等' : ''}</p><div class="add-row">${up ? `<a class="btn pri" href="#purchase" data-go="purchase">认领采购 ${up} 项</a>` : ''}${ug ? `<a class="btn ${up ? '' : 'pri'}" href="#gear" data-go="gear">认领装备 ${ug} 项</a>` : ''}</div></div>`; })() : `<div class="card"><b>${esc(C.progress.allClaimed)}</b></div>`}
   <div class="sec"><div class="sec-h"><div><h2>${esc(C.overview.myTasksTitle)}</h2><p class="sub">${esc(C.overview.myTasksHint)}</p></div><button class="btn" data-copy>📋 ${esc(C.buttons.copyMyList)}</button></div>
     <div class="card">${!fam(me) ? `<div class="empty"><b>${esc(C.picker.promptBeforeClaim)}</b><div class="add-row" style="justify-content:center"><button class="btn pri" data-pick>选择我家</button></div></div>` : mine.length ? mine.map(itemRow).join('') : empty('noMyItems')}</div></div>
   <div class="sec"><div class="sec-h"><h2>${esc(C.overview.familyCardsTitle)}</h2></div>${familyGrid()}</div>
@@ -478,10 +480,23 @@ function aaView() {
   <div class="card">${xs.length ? `<ul class="lst">${xs.map(x => { const f = fam(x.family_id); return `<li>${avatarHTML(f, 'sm')}<span class="grow"><b>${esc(f?.name || '')}</b><br><small class="sub">${esc(x.note || '—')}</small></span><b class="num">${m(Number(x.amount))}</b><button class="icon" data-exp="${esc(x.id)}" aria-label="编辑">✎</button></li>`; }).join('')}</ul>` : empty('noExpenses', `<button class="btn pri" data-newexp>${esc(C.buttons.addExpense)}</button>`)}</div></div>
   <p class="sub">预计费用：肉类及海鲜 AED 250–400 · 蔬菜主食水果零食 130–200 · 燃料调料消耗品 100–160 · 茶咖啡饮料 100–150，合计约 AED 580–910。小孩不计费；各家已有装备及个人用品不计费；新购可重复使用的装备请先在群里确认费用及归属。</p>`;
 }
+// Minutes since midnight Abu Dhabi time if today is the event day, else null.
+function schedNow(ev) {
+  const d = new Date(Date.now() + 4 * 3600e3), day = d.toISOString().slice(0, 10);
+  return day === (ev.date || '2026-12-12') ? d.getUTCHours() * 60 + d.getUTCMinutes() : null;
+}
+function slotIndex(sc, now) {
+  if (now == null) return -1;
+  const mins = t => { const m = String(t).match(/(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
+  let idx = -1; sc.forEach((r, i) => { const t = mins(r.time); if (t != null && t <= now) idx = i; });
+  const last = sc[sc.length - 1], end = last && mins(String(last.time).split(/[–-]/)[1] || '');
+  return end != null && now > end ? -1 : idx;
+}
 function scheduleView() {
   const sc = Array.isArray(setting('schedule')) ? setting('schedule') : FALLBACK_SCHEDULE, ev = setting('event') || {};
+  const now = schedNow(ev);
   return `<div class="sec"><div class="sec-h"><div><h2>${esc(C.schedule.title)}</h2><p class="sub">${esc(C.meta.dateTime)} · ${esc(ev.place || 'Al Wathba Lake Camp')}</p></div></div>
-  <div class="card"><ul class="lst sched">${sc.map(r => `<li><span class="t">${esc(r.time)}</span><span class="grow">${esc(r.text)}</span></li>`).join('')}</ul></div></div>
+  <div class="card"><ul class="lst sched">${sc.map((r, i) => `<li class="${i === slotIndex(sc, now) ? 'now' : ''}"><span class="t">${esc(r.time)}</span><span class="grow">${esc(r.text)}</span></li>`).join('')}</ul></div></div>
   <div class="sec"><h3>${esc(C.overview.remindersTitle)}</h3><div class="card" style="margin-top:10px"><ul class="lst rem">${C.reminders.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div></div>`;
 }
 function render() {
@@ -514,7 +529,7 @@ $('#view').addEventListener('click', async e => {
   else if (d.exp) expenseForm(S.expenses.find(x => x.id === d.exp));
   else if ('copy' in d) copyMine();
   else if ('pick' in d) pickFamily(true);
-  else if (d.go) { e.preventDefault(); const p = items('purchase').some(i => !i.family_id); location.hash = p ? 'purchase' : 'gear'; setTimeout(() => { filter = 'unclaimed'; render(); }); }
+  else if (d.go) { e.preventDefault(); location.hash = d.go; setTimeout(() => { filter = 'unclaimed'; render(); }); }
 });
 
 /* ---------- boot ---------- */

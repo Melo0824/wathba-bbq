@@ -169,3 +169,7 @@ textarea.copy{width:100%;min-height:220px;font-size:14px}
 .pick-edit{min-height:64px;padding:0 12px;font-size:14px;white-space:nowrap}
 .edit-hint{font-size:13px;color:var(--accent);font-weight:500}
 @media (max-width:420px){.pick-go{display:none}.pick-edit{padding:0 10px}}
+.safety{margin:8px 0 0;font-weight:700;color:var(--warn)}
+.sched li.now{background:var(--accent);color:#fff;border-radius:10px;padding-left:10px;padding-right:10px}
+.sched li.now .t{color:#fff}
+.sched li.now .grow::after{content:" · 进行中";font-weight:700}
